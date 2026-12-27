@@ -34,6 +34,7 @@ import {
   demoUpdateProfile,
   ensureSeededAccounts,
   getDemoSessionUser,
+  saveDemoSession,
 } from './services/demoAuth.js';
 import {
   MOCK_CONVERSATIONS,
@@ -61,9 +62,79 @@ import { formatCount } from './utils/format.js';
 const DEMO_POSTS_KEY = 'connectly_demo_posts_v1';
 const DEMO_STORIES_KEY = 'connectly_demo_stories_v1';
 const DEMO_REELS_KEY = 'connectly_demo_reels_v3';
+const DEMO_FOLLOWS_KEY = 'connectly_demo_follows_v1';
 const DEMO_MESSAGES_KEY = 'connectly_demo_messages_v1';
 const DEMO_NOTIFS_KEY = 'connectly_demo_notifs_v1';
 const DEMO_SHARES_KEY = 'connectly_demo_shares_v1';
+
+function readFollowMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEMO_FOLLOWS_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function getFollowedSetForUser(username) {
+  if (!username) return new Set();
+  const map = readFollowMap();
+  const list = map[username.toLowerCase()];
+  if (Array.isArray(list)) return new Set(list);
+  return new Set();
+}
+
+function saveFollowedSetForUser(username, setObj) {
+  if (!username) return;
+  try {
+    const map = readFollowMap();
+    map[username.toLowerCase()] = Array.from(setObj);
+    localStorage.setItem(DEMO_FOLLOWS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function applyFollowStateToUsers(baseUsers, followedSet) {
+  return baseUsers.map((u) => {
+    const baseIsFollowing = Boolean(u.is_following);
+    const nowFollowing = followedSet.has(u.username);
+    const delta = (nowFollowing ? 1 : 0) - (baseIsFollowing ? 1 : 0);
+    return {
+      ...u,
+      is_following: nowFollowing,
+      followers_count: Math.max(0, (u.followers_count || 0) + delta),
+    };
+  });
+}
+
+function applyFollowStateToItems(items, followedSet) {
+  return items.map((item) => ({
+    ...item,
+    is_following: followedSet.has(item.username),
+  }));
+}
+
+function hydrateReels(stored) {
+  if (!Array.isArray(stored) || stored.length === 0) return MOCK_REELS;
+  const storedById = new Map(stored.map((r) => [r.id, r]));
+  const userReels = stored.filter((r) => !MOCK_REELS.some((m) => m.id === r.id));
+  // Preserve user engagement (likes, saves, shares, comments) while keeping verified MP4 video URLs
+  const hydratedMock = MOCK_REELS.map((mockReel) => {
+    const saved = storedById.get(mockReel.id);
+    if (!saved) return mockReel;
+    return {
+      ...mockReel,
+      likes_count: saved.likes_count ?? mockReel.likes_count,
+      shares_count: saved.shares_count ?? mockReel.shares_count,
+      is_liked: Boolean(saved.is_liked),
+      is_saved: Boolean(saved.is_saved),
+      is_following: Boolean(saved.is_following),
+      comments: Array.isArray(saved.comments) ? saved.comments : mockReel.comments,
+    };
+  });
+  return [...userReels, ...hydratedMock];
+}
 
 const AUTO_REPLIES = [
   'Haha love that! 😊',
@@ -188,13 +259,9 @@ export default function App() {
   const [users, setUsers] = useState(MOCK_USERS);
   const [posts, setPosts] = useState(MOCK_POSTS);
   const [stories, setStories] = useState(MOCK_STORIES);
-  const [reels, setReels] = useState(() => {
-    const stored = readJsonStorage(DEMO_REELS_KEY, null);
-    if (!Array.isArray(stored) || stored.length === 0) return MOCK_REELS;
-    // Keep user-uploaded reels + upgrade built-in mock reels to playable videos
-    const userReels = stored.filter((r) => !MOCK_REELS.some((m) => m.id === r.id));
-    return [...userReels, ...MOCK_REELS];
-  });
+  const [reels, setReels] = useState(() =>
+    hydrateReels(readJsonStorage(DEMO_REELS_KEY, null))
+  );
   const [conversations, setConversations] = useState(() =>
     readJsonStorage(DEMO_MESSAGES_KEY, MOCK_CONVERSATIONS)
   );
@@ -288,13 +355,19 @@ export default function App() {
           mergedStories.sort(
             (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
           );
-          setPosts(mergedPosts);
-          setStories(mergedStories);
-          setUsers(MOCK_USERS);
           const restored = getDemoSessionUser();
+          const followedSet = restored ? getFollowedSetForUser(restored.username) : new Set();
+
+          setPosts(applyFollowStateToItems(mergedPosts, followedSet));
+          setReels((prev) => applyFollowStateToItems(prev, followedSet));
+          setStories(mergedStories);
+          setUsers(applyFollowStateToUsers(MOCK_USERS, followedSet));
+
           if (restored && restored.is_verified) {
-            setCurrentUser(restored);
+            const syncedUser = { ...restored, following_count: followedSet.size };
+            setCurrentUser(syncedUser);
             setIsAuthenticated(true);
+            saveDemoSession(syncedUser);
           } else {
             setCurrentUser(null);
             setIsAuthenticated(false);
@@ -656,35 +729,54 @@ export default function App() {
     [apiMode, requireSession, showToast]
   );
 
-  // Optimistic Follow/Unfollow
+  // Optimistic Follow/Unfollow (Single Source of Truth persisted immediately in localStorage)
   const handleToggleFollow = useCallback(
     async (username) => {
       if (!requireSession()) return;
-      const targetUser = users.find((u) => u.username === username);
-      const nextFollow = targetUser ? !targetUser.is_following : true;
+      const followedSet = getFollowedSetForUser(currentUser.username);
+      const nextFollow = !followedSet.has(username);
 
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.username === username
-            ? {
-                ...u,
-                is_following: nextFollow,
-                followers_count: Math.max(0, (u.followers_count || 0) + (nextFollow ? 1 : -1)),
-              }
-            : u
-        )
-      );
-      setPosts((prev) =>
-        prev.map((p) => (p.username === username ? { ...p, is_following: nextFollow } : p))
-      );
-      setCurrentUser((prev) =>
+      if (nextFollow) {
+        followedSet.add(username);
+      } else {
+        followedSet.delete(username);
+      }
+
+      if (apiMode === 'demo') {
+        saveFollowedSetForUser(currentUser.username, followedSet);
+      }
+
+      const nextCount = followedSet.size;
+
+      setUsers((prev) => applyFollowStateToUsers(
+        prev.map((u) => {
+          const base = MOCK_USERS.find((m) => m.username === u.username);
+          return base ? { ...u, followers_count: base.followers_count, is_following: base.is_following } : u;
+        }),
+        followedSet
+      ));
+      setPosts((prev) => applyFollowStateToItems(prev, followedSet));
+      setReels((prev) => applyFollowStateToItems(prev, followedSet));
+      setFollowModal((prev) =>
         prev
           ? {
               ...prev,
-              following_count: Math.max(0, (prev.following_count || 0) + (nextFollow ? 1 : -1)),
+              users: prev.users.map((u) =>
+                u.username === username ? { ...u, is_following: nextFollow } : u
+              ),
             }
           : prev
       );
+      setCurrentUser((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, following_count: nextCount };
+        if (apiMode === 'demo') {
+          saveDemoSession(updated);
+        }
+        return updated;
+      });
+
+      showToast(nextFollow ? `Following @${username}` : `Unfollowed @${username}`);
 
       if (apiMode === 'live') {
         try {
@@ -696,7 +788,7 @@ export default function App() {
         }
       }
     },
-    [apiMode, requireSession, showToast, users]
+    [apiMode, currentUser, requireSession, showToast]
   );
 
   const handleDeletePost = useCallback(
@@ -868,12 +960,18 @@ export default function App() {
         setCurrentUser(res.user);
         setIsAuthenticated(true);
         showToast(`Welcome back, @${res.user.username}`);
-      } else {
-        const res = await demoLogin({ identifier, password });
-        setCurrentUser(res.user);
-        setIsAuthenticated(true);
-        showToast(`Welcome back, @${res.user.username}`);
+        return;
       }
+      const res = await demoLogin({ identifier, password });
+      const followedSet = getFollowedSetForUser(res.user.username);
+      const syncedUser = { ...res.user, following_count: followedSet.size };
+      saveDemoSession(syncedUser);
+      setCurrentUser(syncedUser);
+      setIsAuthenticated(true);
+      setUsers(applyFollowStateToUsers(MOCK_USERS, followedSet));
+      setPosts((prev) => applyFollowStateToItems(prev, followedSet));
+      setReels((prev) => applyFollowStateToItems(prev, followedSet));
+      showToast(`Welcome back, @${syncedUser.username}`);
     },
     [apiMode, showToast]
   );
@@ -892,12 +990,16 @@ export default function App() {
         return res;
       }
       const res = await demoSignup({ username, email, password });
-      setCurrentUser(res.user);
+      const followedSet = new Set();
+      saveFollowedSetForUser(res.user.username, followedSet);
+      const syncedUser = { ...res.user, following_count: 0 };
+      saveDemoSession(syncedUser);
+      setCurrentUser(syncedUser);
       setIsAuthenticated(true);
-      setUsers((prev) =>
-        prev.some((u) => u.id === res.user.id) ? prev : [res.user, ...prev]
-      );
-      showToast(`Welcome to Connectly, @${res.user.username}!`);
+      setUsers(applyFollowStateToUsers(MOCK_USERS, followedSet));
+      setPosts((prev) => applyFollowStateToItems(prev, followedSet));
+      setReels((prev) => applyFollowStateToItems(prev, followedSet));
+      showToast(`Welcome to Connectly, @${syncedUser.username}!`);
       return res;
     },
     [apiMode, showToast]
@@ -911,6 +1013,10 @@ export default function App() {
     clearDemoSession();
     setIsAuthenticated(false);
     setCurrentUser(null);
+    const emptySet = new Set();
+    setUsers(applyFollowStateToUsers(MOCK_USERS, emptySet));
+    setPosts((prev) => applyFollowStateToItems(prev, emptySet));
+    setReels((prev) => applyFollowStateToItems(prev, emptySet));
     setActiveView('home');
     showToast('Logged out');
   }, [apiMode, showToast]);
@@ -948,6 +1054,10 @@ export default function App() {
           bio,
           avatarUrl: finalAvatarUrl,
         });
+        if (oldUsername.toLowerCase() !== username.toLowerCase()) {
+          const existingFollows = getFollowedSetForUser(oldUsername);
+          saveFollowedSetForUser(username, existingFollows);
+        }
         setCurrentUser(res.user);
         setPosts((prev) =>
           prev.map((p) =>
@@ -1017,6 +1127,11 @@ export default function App() {
       setPosts((prev) =>
         prev.map((p) =>
           p.id === postId ? { ...p, shares_count: (p.shares_count || 0) + 1 } : p
+        )
+      );
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === postId ? { ...r, shares_count: (r.shares_count || 0) + 1 } : r
         )
       );
       setSharePost((prev) =>
