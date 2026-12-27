@@ -4,8 +4,11 @@ import { pool, query } from './config/db.js';
 
 validateCriticalEnv();
 
-const server = app.listen(env.port, '0.0.0.0', () => {
-  console.log(`[connectly-api] Listening on http://0.0.0.0:${env.port} (${env.nodeEnv})`);
+// Support Zoho Catalyst AppSail dynamic listen port
+const PORT = Number(process.env.X_ZOHO_CATALYST_LISTEN_PORT || process.env.PORT) || 5000;
+
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[connectly-api] Listening on http://0.0.0.0:${PORT} (${env.nodeEnv})`);
 });
 
 // Lightweight hourly cleanup of expired 24-hour stories (zero extra worker container needed)

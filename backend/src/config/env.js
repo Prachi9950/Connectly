@@ -9,7 +9,7 @@ const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
 
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
-  port: Number(process.env.PORT) || 4000,
+  port: Number(process.env.X_ZOHO_CATALYST_LISTEN_PORT || process.env.PORT) || 5000,
   corsOrigins,
   databaseUrl: process.env.DATABASE_URL || '',
   jwtSecret: process.env.JWT_SECRET || '',
