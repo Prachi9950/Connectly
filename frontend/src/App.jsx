@@ -1043,10 +1043,6 @@ export default function App() {
         </button>
 
         <div className="mobile-topbar-actions">
-          <span className={`status-badge ${apiMode === 'live' ? 'live' : 'demo'}`}>
-            <span className="status-dot" />
-            {apiMode === 'live' ? 'Live' : 'Demo'}
-          </span>
           <button
             type="button"
             className="theme-toggle-btn compact"
