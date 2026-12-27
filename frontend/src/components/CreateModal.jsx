@@ -23,10 +23,11 @@ export function CreateModal({
   onClose,
   onPublishPost,
   onPublishStory,
+  onPublishReel,
   apiMode,
 }) {
   const fileInputRef = useRef(null);
-  const [mode, setMode] = useState(initialMode); // 'post' | 'story'
+  const [mode, setMode] = useState(initialMode); // 'post' | 'reel' | 'story'
   const [dragging, setDragging] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [compressed, setCompressed] = useState(null); // WebP result or video info
@@ -105,6 +106,13 @@ export function CreateModal({
           mediaType,
           onStep: setUploadStep,
         });
+      } else if (mode === 'reel') {
+        await onPublishReel({
+          media: compressed,
+          mediaType,
+          caption: caption.trim(),
+          onStep: setUploadStep,
+        });
       } else {
         await onPublishPost({
           media: compressed,
@@ -132,7 +140,7 @@ export function CreateModal({
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">
-            {mode === 'story' ? 'Share 24-Hour Story' : 'Create New Post'}
+            {mode === 'story' ? 'Share 24-Hour Story' : mode === 'reel' ? 'Create New Reel' : 'Create New Post'}
           </h2>
           <button
             type="button"
@@ -146,14 +154,22 @@ export function CreateModal({
         </div>
 
         <form className="modal-body" onSubmit={handleSubmit}>
-          <div className="segmented">
+          <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
             <button
               type="button"
               className={mode === 'post' ? 'active' : ''}
               onClick={() => setMode('post')}
               disabled={isBusy}
             >
-              Feed Post
+              Post
+            </button>
+            <button
+              type="button"
+              className={mode === 'reel' ? 'active' : ''}
+              onClick={() => setMode('reel')}
+              disabled={isBusy}
+            >
+              Reel
             </button>
             <button
               type="button"
@@ -252,7 +268,7 @@ export function CreateModal({
             </div>
           )}
 
-          {mode === 'post' && (
+          {(mode === 'post' || mode === 'reel') && (
             <>
               <div className="form-field">
                 <label className="form-label" htmlFor="post-caption">
@@ -261,7 +277,7 @@ export function CreateModal({
                 <textarea
                   id="post-caption"
                   className="text-area"
-                  placeholder="Write a caption..."
+                  placeholder={mode === 'reel' ? 'Write a reel caption...' : 'Write a caption...'}
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
                   maxLength={2200}
@@ -269,25 +285,27 @@ export function CreateModal({
                 />
               </div>
 
-              <div className="form-field">
-                <label className="form-label" htmlFor="post-location">
-                  <MapPin size={13} />
-                  Location tag (optional)
-                </label>
-                <input
-                  id="post-location"
-                  type="text"
-                  className="text-input"
-                  placeholder="e.g., Indiranagar, Bengaluru"
-                  value={locationTag}
-                  onChange={(e) => setLocationTag(e.target.value)}
-                  maxLength={120}
-                  disabled={isBusy}
-                />
-                <span className="form-hint">
-                  Manual text label only — Connectly never tracks GPS coordinates.
-                </span>
-              </div>
+              {mode === 'post' && (
+                <div className="form-field">
+                  <label className="form-label" htmlFor="post-location">
+                    <MapPin size={13} />
+                    Location tag (optional)
+                  </label>
+                  <input
+                    id="post-location"
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g., Indiranagar, Bengaluru"
+                    value={locationTag}
+                    onChange={(e) => setLocationTag(e.target.value)}
+                    maxLength={120}
+                    disabled={isBusy}
+                  />
+                  <span className="form-hint">
+                    Manual text label only — Connectly never tracks GPS coordinates.
+                  </span>
+                </div>
+              )}
             </>
           )}
 
@@ -345,7 +363,7 @@ export function CreateModal({
             ) : (
               <>
                 <CloudUpload size={16} />
-                {mode === 'story' ? 'Share 24h Story' : 'Share Post'}
+                {mode === 'story' ? 'Share 24h Story' : mode === 'reel' ? 'Share Reel' : 'Share Post'}
               </>
             )}
           </button>

@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
+  Clapperboard,
   Check,
   Compass,
+  Heart,
   Home,
   LogIn,
   LogOut,
   MapPin,
   Moon,
+  Plus,
   PlusSquare,
   Search,
+  Send,
   Sparkles,
   Sun,
   User,
@@ -31,7 +35,14 @@ import {
   ensureSeededAccounts,
   getDemoSessionUser,
 } from './services/demoAuth.js';
-import { MOCK_POSTS, MOCK_STORIES, MOCK_USERS } from './data/mockData.js';
+import {
+  MOCK_CONVERSATIONS,
+  MOCK_NOTIFICATIONS,
+  MOCK_POSTS,
+  MOCK_REELS,
+  MOCK_STORIES,
+  MOCK_USERS,
+} from './data/mockData.js';
 import { Avatar, FeedSkeleton, MediaWithFallback } from './components/Common.jsx';
 import { groupStoriesInstagramOrder, StoryBar } from './components/StoryBar.jsx';
 import { StoryViewer } from './components/StoryViewer.jsx';
@@ -40,13 +51,36 @@ import { CreateModal } from './components/CreateModal.jsx';
 import { AuthModal } from './components/AuthModal.jsx';
 import { ProfileView } from './components/ProfileView.jsx';
 import { SearchView } from './components/SearchView.jsx';
+import { ReelsView } from './components/ReelsView.jsx';
+import { MessagesView } from './components/MessagesView.jsx';
+import { NotificationsView } from './components/NotificationsView.jsx';
 import { EditProfileModal, FollowListModal, PostDetailModal } from './components/Modals.jsx';
 import { ShareModal } from './components/ShareModal.jsx';
 import { formatCount } from './utils/format.js';
 
 const DEMO_POSTS_KEY = 'connectly_demo_posts_v1';
 const DEMO_STORIES_KEY = 'connectly_demo_stories_v1';
+const DEMO_REELS_KEY = 'connectly_demo_reels_v1';
+const DEMO_MESSAGES_KEY = 'connectly_demo_messages_v1';
+const DEMO_NOTIFS_KEY = 'connectly_demo_notifs_v1';
 const DEMO_SHARES_KEY = 'connectly_demo_shares_v1';
+
+const AUTO_REPLIES = [
+  'Haha love that! 😊',
+  'Totally agree with you!',
+  'Sounds awesome, let’s catch up soon ✨',
+  'Just saw this — looks amazing 🔥',
+  'Thanks for sending that!',
+];
+
+function readJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
@@ -145,14 +179,22 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [apiMode, setApiMode] = useState('demo'); // 'live' | 'demo'
-  const [activeView, setActiveView] = useState('home'); // 'home' | 'search' | 'saved' | 'profile'
+  const [activeView, setActiveView] = useState('home'); // 'home' | 'reels' | 'messages' | 'search' | 'notifications' | 'saved' | 'profile'
   const [selectedUsername, setSelectedUsername] = useState(null);
+  const [chatPeerUsername, setChatPeerUsername] = useState(null);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [users, setUsers] = useState(MOCK_USERS);
   const [posts, setPosts] = useState(MOCK_POSTS);
   const [stories, setStories] = useState(MOCK_STORIES);
+  const [reels, setReels] = useState(() => readJsonStorage(DEMO_REELS_KEY, MOCK_REELS));
+  const [conversations, setConversations] = useState(() =>
+    readJsonStorage(DEMO_MESSAGES_KEY, MOCK_CONVERSATIONS)
+  );
+  const [notifications, setNotifications] = useState(() =>
+    readJsonStorage(DEMO_NOTIFS_KEY, MOCK_NOTIFICATIONS)
+  );
   const [seenStoryIds, setSeenStoryIds] = useState(() => readSeenStories());
 
   // Freeze story queue snapshot while viewer is open so marking stories seen doesn't jump order mid-view
@@ -365,6 +407,59 @@ export default function App() {
       saveStoredStories(stories);
     }
   }, [apiMode, loading, stories]);
+
+  useEffect(() => {
+    if (!loading && apiMode === 'demo') {
+      try {
+        const clean = reels.filter((r) => !String(r.media_url || '').startsWith('blob:'));
+        localStorage.setItem(DEMO_REELS_KEY, JSON.stringify(clean));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [apiMode, loading, reels]);
+
+  useEffect(() => {
+    if (!loading) {
+      try {
+        localStorage.setItem(DEMO_MESSAGES_KEY, JSON.stringify(conversations));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [conversations, loading]);
+
+  useEffect(() => {
+    if (!loading) {
+      try {
+        localStorage.setItem(DEMO_NOTIFS_KEY, JSON.stringify(notifications));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [loading, notifications]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const unreadMsgCount = useMemo(
+    () => notifications.filter((n) => !n.read && n.type === 'message').length,
+    [notifications]
+  );
+
+  const pushNotification = useCallback((notif) => {
+    setNotifications((prev) => [
+      {
+        id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        read: false,
+        created_at: new Date().toISOString(),
+        ...notif,
+      },
+      ...prev,
+    ]);
+  }, []);
 
   // Deep-link support: opening #post/:id opens that post detail modal automatically
   useEffect(() => {
@@ -834,6 +929,14 @@ export default function App() {
         setCurrentUser((prev) => ({ ...prev, ...res.user }));
       } else {
         const oldUsername = currentUser.username;
+        // Convert avatar WebP blob to persistent data URL so it shows in mobile bottom bar after refresh
+        if (avatarMedia?.blob) {
+          try {
+            finalAvatarUrl = await blobToDataUrl(avatarMedia.blob);
+          } catch {
+            finalAvatarUrl = avatarUrl;
+          }
+        }
         const res = await demoUpdateProfile(currentUser, {
           username,
           bio,
@@ -919,9 +1022,34 @@ export default function App() {
       if (channel === 'copy_link') {
         showToast('Post link copied to clipboard!');
       } else if (channel === 'direct' && recipients?.length) {
-        showToast(
-          `Shared with ${recipients.map((u) => `@${u}`).join(', ')}`
-        );
+        const targetPost = posts.find((p) => p.id === postId) || reels.find((r) => r.id === postId);
+        // Actually deliver the shared post into each selected friend's DM conversation!
+        if (targetPost) {
+          setConversations((prev) => {
+            const next = { ...prev };
+            for (const recipient of recipients) {
+              const list = next[recipient] || [];
+              next[recipient] = [
+                ...list,
+                {
+                  id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  from: currentUser?.username || 'you',
+                  text: note || '',
+                  sharedPost: {
+                    id: targetPost.id,
+                    username: targetPost.username,
+                    media_url: targetPost.media_url,
+                    media_type: targetPost.media_type,
+                    caption: targetPost.caption,
+                  },
+                  created_at: new Date().toISOString(),
+                },
+              ];
+            }
+            return next;
+          });
+        }
+        showToast(`Sent to ${recipients.map((u) => `@${u}`).join(', ')} in Messages`);
         try {
           const log = JSON.parse(localStorage.getItem(DEMO_SHARES_KEY) || '[]');
           log.unshift({
@@ -943,7 +1071,192 @@ export default function App() {
         await apiRequest(`/posts/${postId}/share`, { method: 'POST' }).catch(() => {});
       }
     },
-    [apiMode, currentUser, showToast]
+    [apiMode, currentUser, posts, reels, showToast]
+  );
+
+  // Reel handlers
+  const handleToggleReelLike = useCallback(
+    (reelId) => {
+      if (!requireSession()) return;
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reelId
+            ? {
+                ...r,
+                is_liked: !r.is_liked,
+                likes_count: Math.max(0, r.likes_count + (!r.is_liked ? 1 : -1)),
+              }
+            : r
+        )
+      );
+    },
+    [requireSession]
+  );
+
+  const handleToggleReelSave = useCallback(
+    (reelId) => {
+      if (!requireSession()) return;
+      setReels((prev) =>
+        prev.map((r) => (r.id === reelId ? { ...r, is_saved: !r.is_saved } : r))
+      );
+      showToast('Reel bookmark updated');
+    },
+    [requireSession, showToast]
+  );
+
+  const handleAddReelComment = useCallback(
+    (reelId, body) => {
+      if (!requireSession()) return false;
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reelId
+            ? {
+                ...r,
+                comments: [
+                  ...(r.comments || []),
+                  {
+                    id: `rc-${Date.now()}`,
+                    username: currentUser.username,
+                    body,
+                    created_at: new Date().toISOString(),
+                  },
+                ],
+              }
+            : r
+        )
+      );
+      showToast('Comment posted on reel');
+      return true;
+    },
+    [currentUser, requireSession, showToast]
+  );
+
+  const handlePublishReel = useCallback(
+    async ({ media, mediaType, caption, onStep }) => {
+      if (!requireSession()) throw new Error('Please log in first.');
+      onStep('compress');
+      await sleep(200);
+      let persistedUrl = media.previewUrl;
+      if (apiMode === 'live') {
+        const uploaded = await uploadToR2Direct({
+          file: media.file,
+          contentType: media.mimeType,
+          folder: 'posts',
+          onProgress: (phase) => onStep(phase === 'presigning' ? 'presign' : 'upload'),
+        });
+        persistedUrl = uploaded.publicUrl;
+      } else {
+        onStep('presign');
+        await sleep(260);
+        onStep('upload');
+        await sleep(260);
+        if (mediaType === 'image' && media.blob && media.blob.size <= 1.5 * 1024 * 1024) {
+          try {
+            persistedUrl = await blobToDataUrl(media.blob);
+          } catch {
+            persistedUrl = media.previewUrl;
+          }
+        }
+      }
+      onStep('save');
+      await sleep(200);
+      const newReel = {
+        id: `r-${Date.now()}`,
+        user_id: currentUser.id,
+        username: currentUser.username,
+        avatar_url: currentUser.avatar_url || '',
+        media_url: persistedUrl,
+        media_type: mediaType,
+        caption,
+        audio_name: `Original audio · ${currentUser.username}`,
+        created_at: new Date().toISOString(),
+        likes_count: 0,
+        shares_count: 0,
+        is_liked: false,
+        is_saved: false,
+        is_following: false,
+        comments: [],
+      };
+      setReels((prev) => [newReel, ...prev]);
+      setActiveView('reels');
+      showToast('Reel published!');
+    },
+    [apiMode, currentUser, requireSession, showToast]
+  );
+
+  // Direct Messages handler (persistent + realistic auto-reply)
+  const handleSendMessage = useCallback(
+    (peerUsername, text) => {
+      if (!requireSession()) return;
+      const msg = {
+        id: `m-${Date.now()}`,
+        from: currentUser.username,
+        text,
+        created_at: new Date().toISOString(),
+      };
+      setConversations((prev) => ({
+        ...prev,
+        [peerUsername]: [...(prev[peerUsername] || []), msg],
+      }));
+
+      // Friendly simulated reply in local preview mode so chat feels interactive
+      if (apiMode === 'demo') {
+        const peerObj = users.find((u) => u.username === peerUsername);
+        const replyText = AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)];
+        setTimeout(() => {
+          setConversations((prev) => ({
+            ...prev,
+            [peerUsername]: [
+              ...(prev[peerUsername] || []),
+              {
+                id: `m-reply-${Date.now()}`,
+                from: peerUsername,
+                text: replyText,
+                created_at: new Date().toISOString(),
+              },
+            ],
+          }));
+          pushNotification({
+            type: 'message',
+            username: peerUsername,
+            avatar_url: peerObj?.avatar_url || '',
+            text: `sent you a message: "${replyText}"`,
+          });
+        }, 1200);
+      }
+    },
+    [apiMode, currentUser, pushNotification, requireSession, users]
+  );
+
+  const handleMessageUser = useCallback(
+    (username) => {
+      setChatPeerUsername(username);
+      setActiveView('messages');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  const handleMarkAllNotifsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    showToast('All notifications marked read');
+  }, [showToast]);
+
+  const handleClickNotification = useCallback(
+    (notif) => {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+      );
+      if (notif.type === 'message') {
+        setChatPeerUsername(notif.username);
+        setActiveView('messages');
+      } else if (notif.post_id && posts.some((p) => p.id === notif.post_id)) {
+        setDetailPostId(notif.post_id);
+      } else {
+        handleOpenProfile(notif.username);
+      }
+    },
+    [handleOpenProfile, posts]
   );
 
   const savedPosts = useMemo(() => posts.filter((p) => p.is_saved), [posts]);
@@ -996,7 +1309,12 @@ export default function App() {
   };
 
   const goProfile = () => {
-    if (!requireSession()) return;
+    if (!isAuthenticated || !currentUser) {
+      setSelectedUsername(null);
+      setActiveView('profile');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setSelectedUsername(currentUser.username);
     setActiveView('profile');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1019,8 +1337,29 @@ export default function App() {
             className={`nav-item ${activeView === 'home' ? 'active' : ''}`}
             onClick={goHome}
           >
-            <Home size={21} />
+            <Home size={22} />
             <span className="nav-label">Home</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'reels' ? 'active' : ''}`}
+            onClick={() => setActiveView('reels')}
+          >
+            <Clapperboard size={22} />
+            <span className="nav-label">Reels</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'messages' ? 'active' : ''}`}
+            onClick={() => setActiveView('messages')}
+          >
+            <span className="nav-icon-badge-wrap">
+              <Send size={21} />
+              {unreadMsgCount > 0 && <span className="nav-unread-dot" />}
+            </span>
+            <span className="nav-label">Messages</span>
           </button>
 
           <button
@@ -1028,38 +1367,48 @@ export default function App() {
             className={`nav-item ${activeView === 'search' ? 'active' : ''}`}
             onClick={() => setActiveView('search')}
           >
-            <Search size={21} />
-            <span className="nav-label">Search &amp; Explore</span>
+            <Search size={22} />
+            <span className="nav-label">Search</span>
           </button>
 
           <button
             type="button"
-            className={`nav-item ${activeView === 'saved' ? 'active' : ''}`}
-            onClick={() => setActiveView('saved')}
+            className={`nav-item ${activeView === 'notifications' ? 'active' : ''}`}
+            onClick={() => setActiveView('notifications')}
           >
-            <Bookmark size={21} />
-            <span className="nav-label">Saved</span>
+            <span className="nav-icon-badge-wrap">
+              <Heart size={22} />
+              {unreadNotifCount > 0 && <span className="nav-unread-dot" />}
+            </span>
+            <span className="nav-label">Notifications</span>
           </button>
 
           <button
             type="button"
             className={`nav-item ${
-              activeView === 'profile' && selectedUsername === currentUser?.username ? 'active' : ''
+              activeView === 'profile' && (!currentUser || selectedUsername === currentUser?.username) ? 'active' : ''
             }`}
             onClick={goProfile}
           >
-            <User size={21} />
+            {currentUser?.avatar_url ? (
+              <Avatar src={currentUser.avatar_url} username={currentUser.username} size={24} />
+            ) : (
+              <User size={22} />
+            )}
             <span className="nav-label">Profile</span>
           </button>
 
-          <button
-            type="button"
-            className="nav-item nav-create-pill"
-            onClick={() => requireSession() && setCreateModalMode('post')}
-          >
-            <PlusSquare size={21} />
-            <span className="nav-label">Create</span>
-          </button>
+          <div className="sidebar-section-divider">
+            <span className="nav-label sidebar-section-caption">Create new</span>
+            <button
+              type="button"
+              className="nav-item"
+              onClick={() => requireSession() && setCreateModalMode('post')}
+            >
+              <PlusSquare size={22} />
+              <span className="nav-label">Post / Reel</span>
+            </button>
+          </div>
         </nav>
 
         <div className="sidebar-footer">
@@ -1087,11 +1436,20 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Top Bar */}
+      {/* Mobile Top Bar (Instagram layout: + Create left | Connectly center | Dark + Notifications heart right) */}
       <header className="mobile-topbar">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Create post, reel, or story"
+          onClick={() => requireSession() && setCreateModalMode('post')}
+        >
+          <Plus size={25} strokeWidth={2.2} />
+        </button>
+
         <button type="button" className="brand" onClick={goHome}>
-          <span className="brand-mark" style={{ width: 30, height: 30 }}>
-            <Sparkles size={16} strokeWidth={2.4} />
+          <span className="brand-mark" style={{ width: 28, height: 28 }}>
+            <Sparkles size={15} strokeWidth={2.4} />
           </span>
           <span className="brand-name" style={{ fontSize: 19 }}>Connectly</span>
         </button>
@@ -1104,23 +1462,26 @@ export default function App() {
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
           </button>
           <button
             type="button"
-            className="icon-btn"
-            aria-label="Create post"
-            onClick={() => requireSession() && setCreateModalMode('post')}
+            className={`icon-btn notif-top-btn ${activeView === 'notifications' ? 'active' : ''}`}
+            aria-label="Notifications"
+            onClick={() => setActiveView('notifications')}
           >
-            <PlusSquare size={20} />
+            <span className="nav-icon-badge-wrap">
+              <Heart size={22} fill={activeView === 'notifications' ? 'currentColor' : 'none'} />
+              {unreadNotifCount > 0 && <span className="nav-unread-dot" />}
+            </span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="main-area">
-        {/* Floating Sticky Quick Search Bar (Desktop & Tablet — no duplicate logo/theme/sign-in) */}
-        <div className="floating-search-wrap">
+        {/* Floating Sticky Quick Search Bar (only on Home feed) */}
+        {activeView === 'home' && (
+          <div className="floating-search-wrap">
           <div className={`floating-search-bar ${searchFocused ? 'focused' : ''}`}>
             <Search size={17} className="floating-search-icon" />
             <input
@@ -1219,6 +1580,7 @@ export default function App() {
             </div>
           )}
         </div>
+        )}
 
         {loading ? (
           <div className="feed-layout">
@@ -1374,6 +1736,35 @@ export default function App() {
               </div>
             </aside>
           </div>
+        ) : activeView === 'reels' ? (
+          <ReelsView
+            reels={reels}
+            currentUser={currentUser}
+            onToggleLike={handleToggleReelLike}
+            onToggleSave={handleToggleReelSave}
+            onToggleFollow={handleToggleFollow}
+            onAddReelComment={handleAddReelComment}
+            onShareReel={(reel) => setSharePost(reel)}
+            onOpenProfile={handleOpenProfile}
+            onCreateReel={() => requireSession() && setCreateModalMode('reel')}
+          />
+        ) : activeView === 'messages' ? (
+          <MessagesView
+            users={users}
+            currentUser={currentUser}
+            conversations={conversations}
+            initialPeerUsername={chatPeerUsername}
+            onSendMessage={handleSendMessage}
+            onOpenProfile={handleOpenProfile}
+            onOpenPostDetail={(id) => setDetailPostId(id)}
+            onRequireAuth={() => setAuthModalTab('login')}
+          />
+        ) : activeView === 'notifications' ? (
+          <NotificationsView
+            notifications={notifications}
+            onMarkAllRead={handleMarkAllNotifsRead}
+            onClickNotification={handleClickNotification}
+          />
         ) : activeView === 'search' ? (
           <SearchView
             users={users}
@@ -1418,8 +1809,11 @@ export default function App() {
             profileUser={activeProfileUser}
             posts={posts}
             savedPosts={savedPosts}
-            isOwnProfile={Boolean(currentUser && activeProfileUser?.username === currentUser.username)}
+            isOwnProfile={Boolean(!selectedUsername || (currentUser && activeProfileUser?.username === currentUser.username))}
+            isAuthenticated={isAuthenticated}
+            onOpenAuth={(tab) => setAuthModalTab(tab)}
             onToggleFollow={handleToggleFollow}
+            onMessageUser={handleMessageUser}
             onOpenEditProfile={() => setShowEditProfile(true)}
             onOpenFollowList={handleOpenFollowList}
             onOpenPostDetail={(id) => setDetailPostId(id)}
@@ -1427,7 +1821,28 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Floating Desktop Messages Pill (Instagram style) */}
+      {activeView !== 'messages' && (
+        <button
+          type="button"
+          className="floating-messages-pill"
+          onClick={() => setActiveView('messages')}
+          aria-label="Open messages"
+        >
+          <span className="nav-icon-badge-wrap">
+            <Send size={17} />
+            {unreadMsgCount > 0 && <span className="nav-unread-dot" />}
+          </span>
+          <span>Messages</span>
+          <div className="pill-avatar-stack">
+            {users.slice(0, 3).map((u) => (
+              <Avatar key={u.id} src={u.avatar_url} username={u.username} size={22} />
+            ))}
+          </div>
+        </button>
+      )}
+
+      {/* Mobile Bottom Navigation Bar — EXACTLY 5 Instagram features: Home, Reels, Messages, Search, Profile */}
       <nav className="mobile-bottombar" aria-label="Mobile navigation">
         <button
           type="button"
@@ -1435,35 +1850,34 @@ export default function App() {
           onClick={goHome}
           aria-label="Home"
         >
-          <Home size={22} />
-          <span>Home</span>
+          <Home size={23} strokeWidth={activeView === 'home' ? 2.5 : 2} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${activeView === 'reels' ? 'active' : ''}`}
+          onClick={() => setActiveView('reels')}
+          aria-label="Reels"
+        >
+          <Clapperboard size={23} strokeWidth={activeView === 'reels' ? 2.5 : 2} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab ${activeView === 'messages' ? 'active' : ''}`}
+          onClick={() => setActiveView('messages')}
+          aria-label="Messages"
+        >
+          <span className="nav-icon-badge-wrap">
+            <Send size={22} strokeWidth={activeView === 'messages' ? 2.5 : 2} />
+            {unreadMsgCount > 0 && <span className="nav-unread-dot" />}
+          </span>
         </button>
         <button
           type="button"
           className={`mobile-tab ${activeView === 'search' ? 'active' : ''}`}
           onClick={() => setActiveView('search')}
-          aria-label="Explore"
+          aria-label="Search"
         >
-          <Compass size={22} />
-          <span>Explore</span>
-        </button>
-        <button
-          type="button"
-          className="mobile-tab create-tab"
-          onClick={() => requireSession() && setCreateModalMode('post')}
-          aria-label="Create"
-        >
-          <PlusSquare size={22} />
-          <span>Create</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab ${activeView === 'saved' ? 'active' : ''}`}
-          onClick={() => setActiveView('saved')}
-          aria-label="Saved"
-        >
-          <Bookmark size={21} />
-          <span>Saved</span>
+          <Search size={23} strokeWidth={activeView === 'search' ? 2.5 : 2} />
         </button>
         <button
           type="button"
@@ -1471,13 +1885,14 @@ export default function App() {
           onClick={goProfile}
           aria-label="Profile"
         >
-          <Avatar
-            src={currentUser?.avatar_url}
-            username={currentUser?.username || 'Me'}
-            size={24}
-            useIconFallback
-          />
-          <span>Profile</span>
+          <span className={`mobile-profile-ring ${activeView === 'profile' ? 'active' : ''}`}>
+            <Avatar
+              src={currentUser?.avatar_url}
+              username={currentUser?.username || 'Me'}
+              size={26}
+              useIconFallback
+            />
+          </span>
         </button>
       </nav>
 
@@ -1498,6 +1913,7 @@ export default function App() {
           onClose={() => setCreateModalMode(null)}
           onPublishPost={handlePublishPost}
           onPublishStory={handlePublishStory}
+          onPublishReel={handlePublishReel}
         />
       )}
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bookmark, Grid, Heart, MessageCircle, Settings2 } from 'lucide-react';
+import { Bookmark, Grid, Heart, LogIn, MessageCircle, Send, Settings2, Sparkles } from 'lucide-react';
 import { Avatar, MediaWithFallback } from './Common.jsx';
 import { formatCount } from '../utils/format.js';
 
@@ -8,14 +8,51 @@ export function ProfileView({
   posts,
   savedPosts,
   isOwnProfile,
+  isAuthenticated,
+  onOpenAuth,
   onToggleFollow,
+  onMessageUser,
   onOpenEditProfile,
   onOpenFollowList,
   onOpenPostDetail,
 }) {
   const [activeTab, setActiveTab] = useState('posts'); // 'posts' | 'saved'
 
-  if (!profileUser) return null;
+  // When logged out and user taps Profile -> show clean Sign In / Sign Up right here
+  if (!profileUser || (!isAuthenticated && isOwnProfile)) {
+    return (
+      <div className="content-wide" style={{ maxWidth: 460 }}>
+        <div className="empty-state" style={{ padding: '48px 28px', gap: 14 }}>
+          <span className="brand-mark" style={{ width: 52, height: 52, borderRadius: 16 }}>
+            <Sparkles size={26} />
+          </span>
+          <h2 style={{ margin: 0, fontSize: 22 }}>Your Connectly Profile</h2>
+          <p style={{ lineHeight: 1.5 }}>
+            Sign in or create an account to view your profile, upload a photo, share posts, reels, 24h stories, and chat with friends.
+          </p>
+          <div style={{ display: 'flex', gap: 10, width: '100%', maxWidth: 280, marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ flex: 1 }}
+              onClick={() => onOpenAuth?.('login')}
+            >
+              <LogIn size={15} />
+              Sign In
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: 1 }}
+              onClick={() => onOpenAuth?.('signup')}
+            >
+              Sign Up
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const userPosts = posts.filter((p) => p.username === profileUser.username);
   const displayedPosts = activeTab === 'saved' ? savedPosts : userPosts;
@@ -34,14 +71,25 @@ export function ProfileView({
                 Edit profile
               </button>
             ) : (
-              <button
-                type="button"
-                className={`btn-follow ${profileUser.is_following ? 'following' : ''}`}
-                style={{ padding: '8px 18px', fontSize: 13.5 }}
-                onClick={() => onToggleFollow(profileUser.username)}
-              >
-                {profileUser.is_following ? 'Following' : 'Follow'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn-follow ${profileUser.is_following ? 'following' : ''}`}
+                  style={{ padding: '8px 18px', fontSize: 13.5 }}
+                  onClick={() => onToggleFollow(profileUser.username)}
+                >
+                  {profileUser.is_following ? 'Following' : 'Follow'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '7px 14px', fontSize: 13.5 }}
+                  onClick={() => onMessageUser?.(profileUser.username)}
+                >
+                  <Send size={14} />
+                  Message
+                </button>
+              </div>
             )}
           </div>
 

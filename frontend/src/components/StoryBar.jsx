@@ -92,32 +92,27 @@ export function StoryBar({ groups, currentUser, onOpenStoryGroup, onAddStory }) 
           <span className="story-label">Your story</span>
         </button>
 
-        {groups.map((group, idx) => {
-          const isLiveFeatured = idx === 0 && !group.allSeen;
-
-          return (
-            <button
-              key={group.user_id}
-              type="button"
-              className="story-item"
-              onClick={() => onOpenStoryGroup(idx)}
-            >
-              <div className="story-avatar-shell">
-                <Avatar
-                  src={group.avatar_url}
-                  username={group.username}
-                  size={64}
-                  hasRing
-                  seen={group.allSeen}
-                />
-                {isLiveFeatured && <span className="story-live-pill">LIVE</span>}
-              </div>
-              <span className={`story-label ${group.allSeen ? 'seen' : ''}`}>
-                {group.username}
-              </span>
-            </button>
-          );
-        })}
+        {groups.map((group, idx) => (
+          <button
+            key={group.user_id}
+            type="button"
+            className="story-item"
+            onClick={() => onOpenStoryGroup(idx)}
+          >
+            <div className="story-avatar-shell">
+              <Avatar
+                src={group.avatar_url}
+                username={group.username}
+                size={64}
+                hasRing
+                seen={group.allSeen}
+              />
+            </div>
+            <span className={`story-label ${group.allSeen ? 'seen' : ''}`}>
+              {group.username}
+            </span>
+          </button>
+        ))}
       </div>
 
       {canScrollRight && (
