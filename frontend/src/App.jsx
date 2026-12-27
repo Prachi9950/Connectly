@@ -60,7 +60,7 @@ import { formatCount } from './utils/format.js';
 
 const DEMO_POSTS_KEY = 'connectly_demo_posts_v1';
 const DEMO_STORIES_KEY = 'connectly_demo_stories_v1';
-const DEMO_REELS_KEY = 'connectly_demo_reels_v1';
+const DEMO_REELS_KEY = 'connectly_demo_reels_v3';
 const DEMO_MESSAGES_KEY = 'connectly_demo_messages_v1';
 const DEMO_NOTIFS_KEY = 'connectly_demo_notifs_v1';
 const DEMO_SHARES_KEY = 'connectly_demo_shares_v1';
@@ -188,7 +188,13 @@ export default function App() {
   const [users, setUsers] = useState(MOCK_USERS);
   const [posts, setPosts] = useState(MOCK_POSTS);
   const [stories, setStories] = useState(MOCK_STORIES);
-  const [reels, setReels] = useState(() => readJsonStorage(DEMO_REELS_KEY, MOCK_REELS));
+  const [reels, setReels] = useState(() => {
+    const stored = readJsonStorage(DEMO_REELS_KEY, null);
+    if (!Array.isArray(stored) || stored.length === 0) return MOCK_REELS;
+    // Keep user-uploaded reels + upgrade built-in mock reels to playable videos
+    const userReels = stored.filter((r) => !MOCK_REELS.some((m) => m.id === r.id));
+    return [...userReels, ...MOCK_REELS];
+  });
   const [conversations, setConversations] = useState(() =>
     readJsonStorage(DEMO_MESSAGES_KEY, MOCK_CONVERSATIONS)
   );
@@ -1478,7 +1484,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="main-area">
+      <main className={`main-area ${activeView === 'reels' ? 'reels-mode' : ''}`}>
         {/* Floating Sticky Quick Search Bar (only on Home feed) */}
         {activeView === 'home' && (
           <div className="floating-search-wrap">
