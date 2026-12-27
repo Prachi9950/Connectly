@@ -94,12 +94,22 @@ export function StoryViewer({ group, onClose, onMarkSeen }) {
           </div>
         </div>
 
-        <MediaWithFallback
-          src={activeStory.media_url}
-          mediaType={activeStory.media_type}
-          alt={group.username}
-          controls={false}
-        />
+        <div className="story-viewer-media">
+          {activeStory.media_type === 'image' && activeStory.media_url && (
+            <img
+              src={activeStory.media_url}
+              alt=""
+              aria-hidden="true"
+              className="story-viewer-bg-blur"
+            />
+          )}
+          <MediaWithFallback
+            src={activeStory.media_url}
+            mediaType={activeStory.media_type}
+            alt={group.username}
+            controls={activeStory.media_type === 'video'}
+          />
+        </div>
 
         <button
           type="button"

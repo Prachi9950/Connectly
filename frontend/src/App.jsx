@@ -45,7 +45,17 @@ import { ShareModal } from './components/ShareModal.jsx';
 import { formatCount } from './utils/format.js';
 
 const DEMO_POSTS_KEY = 'connectly_demo_posts_v1';
+const DEMO_STORIES_KEY = 'connectly_demo_stories_v1';
 const DEMO_SHARES_KEY = 'connectly_demo_shares_v1';
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Could not save media locally.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 function readStoredPosts() {
   try {
@@ -60,9 +70,41 @@ function readStoredPosts() {
 
 function saveStoredPosts(posts) {
   try {
-    // Skip ephemeral blob: preview URLs so broken URLs aren't persisted across reloads
+    // Keep remote URLs and persisted data:image URLs (skip ephemeral blob: URLs)
     const clean = posts.filter((p) => !String(p.media_url || '').startsWith('blob:'));
     localStorage.setItem(DEMO_POSTS_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readStoredStories() {
+  try {
+    const raw = localStorage.getItem(DEMO_STORIES_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    // Keep only active (non-expired) 24h stories
+    const now = Date.now();
+    const active = parsed.filter(
+      (s) => s.expires_at && new Date(s.expires_at).getTime() > now
+    );
+    return active.length > 0 ? active : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredStories(stories) {
+  try {
+    const now = Date.now();
+    const clean = stories.filter(
+      (s) =>
+        !String(s.media_url || '').startsWith('blob:') &&
+        s.expires_at &&
+        new Date(s.expires_at).getTime() > now
+    );
+    localStorage.setItem(DEMO_STORIES_KEY, JSON.stringify(clean));
   } catch {
     // Ignore storage quota errors
   }
@@ -161,8 +203,9 @@ export default function App() {
           setApiMode('demo');
           await ensureSeededAccounts();
           const storedPosts = readStoredPosts();
+          const storedStories = readStoredStories();
           setPosts(storedPosts || MOCK_POSTS);
-          setStories(MOCK_STORIES);
+          setStories(storedStories || MOCK_STORIES);
           setUsers(MOCK_USERS);
           const restored = getDemoSessionUser();
           if (restored && restored.is_verified) {
@@ -257,12 +300,18 @@ export default function App() {
     [apiMode, posts, requireSession, showToast]
   );
 
-  // Persist posts/comments/likes/shares in local preview mode
+  // Persist posts & active 24h stories in local preview mode
   useEffect(() => {
     if (!loading && apiMode === 'demo') {
       saveStoredPosts(posts);
     }
   }, [apiMode, loading, posts]);
+
+  useEffect(() => {
+    if (!loading && apiMode === 'demo') {
+      saveStoredStories(stories);
+    }
+  }, [apiMode, loading, stories]);
 
   // Deep-link support: opening #post/:id opens that post detail modal automatically
   useEffect(() => {
@@ -549,18 +598,29 @@ export default function App() {
         onStep('save');
         await sleep(260);
 
+        // Persist compressed WebP images as data URL so they survive page refresh in preview mode
+        let persistedUrl = mediaUrl;
+        if (mediaType === 'image' && media.blob && media.blob.size <= 1.5 * 1024 * 1024) {
+          try {
+            persistedUrl = await blobToDataUrl(media.blob);
+          } catch {
+            persistedUrl = mediaUrl;
+          }
+        }
+
         const newPost = {
           id: `p-${Date.now()}`,
           user_id: currentUser.id,
           username: currentUser.username,
           avatar_url: currentUser.avatar_url || '',
-          media_url: mediaUrl,
+          media_url: persistedUrl,
           media_type: mediaType,
           caption,
           location_tag: locationTag,
           created_at: new Date().toISOString(),
           likes_count: 0,
           comments_count: 0,
+          shares_count: 0,
           is_liked: false,
           is_saved: false,
           is_following: false,
@@ -608,17 +668,31 @@ export default function App() {
         onStep('save');
         await sleep(240);
 
+        // Convert compressed WebP story image to data URL so it survives refresh in preview mode
+        let persistedUrl = mediaUrl;
+        if (mediaType === 'image' && media.blob && media.blob.size <= 1.5 * 1024 * 1024) {
+          try {
+            persistedUrl = await blobToDataUrl(media.blob);
+          } catch {
+            persistedUrl = mediaUrl;
+          }
+        }
+
         const newStory = {
           id: `s-${Date.now()}`,
           user_id: currentUser.id,
           username: currentUser.username,
           avatar_url: currentUser.avatar_url || '',
-          media_url: mediaUrl,
+          media_url: persistedUrl,
           media_type: mediaType,
           created_at: new Date().toISOString(),
           expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         };
-        setStories((prev) => [newStory, ...prev]);
+        setStories((prev) => {
+          const next = [newStory, ...prev];
+          saveStoredStories(next);
+          return next;
+        });
       }
 
       setActiveView('home');
