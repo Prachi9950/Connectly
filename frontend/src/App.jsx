@@ -33,7 +33,7 @@ import {
 } from './services/demoAuth.js';
 import { MOCK_POSTS, MOCK_STORIES, MOCK_USERS } from './data/mockData.js';
 import { Avatar, FeedSkeleton, MediaWithFallback } from './components/Common.jsx';
-import { StoryBar } from './components/StoryBar.jsx';
+import { groupStoriesInstagramOrder, StoryBar } from './components/StoryBar.jsx';
 import { StoryViewer } from './components/StoryViewer.jsx';
 import { PostCard } from './components/PostCard.jsx';
 import { CreateModal } from './components/CreateModal.jsx';
@@ -55,6 +55,29 @@ function blobToDataUrl(blob) {
     reader.onerror = () => reject(new Error('Could not save media locally.'));
     reader.readAsDataURL(blob);
   });
+}
+
+const SEEN_STORIES_KEY = 'connectly_seen_stories_v1';
+
+function mergeById(existing, incoming) {
+  const seen = new Set(existing.map((item) => item.id));
+  const merged = [...existing];
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      merged.push(item);
+      seen.add(item.id);
+    }
+  }
+  return merged;
+}
+
+function readSeenStories() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_STORIES_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch {
+    return new Set();
+  }
 }
 
 function readStoredPosts() {
@@ -130,9 +153,10 @@ export default function App() {
   const [users, setUsers] = useState(MOCK_USERS);
   const [posts, setPosts] = useState(MOCK_POSTS);
   const [stories, setStories] = useState(MOCK_STORIES);
-  const [seenStoryIds, setSeenStoryIds] = useState(() => new Set());
+  const [seenStoryIds, setSeenStoryIds] = useState(() => readSeenStories());
 
-  const [activeStoryGroup, setActiveStoryGroup] = useState(null);
+  // Freeze story queue snapshot while viewer is open so marking stories seen doesn't jump order mid-view
+  const [viewerSession, setViewerSession] = useState(null); // { groups, initialGroupIndex } | null
   const [createModalMode, setCreateModalMode] = useState(null); // null | 'post' | 'story'
   const [authModalTab, setAuthModalTab] = useState(null); // null | 'login' | 'signup'
   const [showEditProfile, setShowEditProfile] = useState(false);
@@ -204,8 +228,20 @@ export default function App() {
           await ensureSeededAccounts();
           const storedPosts = readStoredPosts();
           const storedStories = readStoredStories();
-          setPosts(storedPosts || MOCK_POSTS);
-          setStories(storedStories || MOCK_STORIES);
+          // Preserve user-uploaded posts/stories while merging in newly added mock content
+          const mergedPosts = storedPosts ? mergeById(storedPosts, MOCK_POSTS) : MOCK_POSTS;
+          mergedPosts.sort(
+            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          );
+          const mergedStories = storedStories
+            ? mergeById(storedStories, MOCK_STORIES)
+            : MOCK_STORIES;
+          // Oldest -> newest internally for Instagram sequence
+          mergedStories.sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          );
+          setPosts(mergedPosts);
+          setStories(mergedStories);
           setUsers(MOCK_USERS);
           const restored = getDemoSessionUser();
           if (restored && restored.is_verified) {
@@ -233,9 +269,26 @@ export default function App() {
       if (prev.has(storyId)) return prev;
       const next = new Set(prev);
       next.add(storyId);
+      try {
+        localStorage.setItem(SEEN_STORIES_KEY, JSON.stringify(Array.from(next)));
+      } catch {
+        // Ignore storage errors
+      }
       return next;
     });
   }, []);
+
+  const storyGroups = useMemo(
+    () => groupStoriesInstagramOrder(stories, seenStoryIds),
+    [stories, seenStoryIds]
+  );
+
+  const handleOpenStoryGroup = useCallback(
+    (index) => {
+      setViewerSession({ groups: storyGroups, initialGroupIndex: index });
+    },
+    [storyGroups]
+  );
 
   const requireSession = useCallback(() => {
     if (!isAuthenticated || !currentUser || currentUser.is_verified === false) {
@@ -659,7 +712,7 @@ export default function App() {
           method: 'POST',
           body: { mediaUrl, mediaType },
         });
-        setStories((prev) => [created.story, ...prev]);
+        setStories((prev) => [...prev, created.story]);
       } else {
         onStep('presign');
         await sleep(300);
@@ -689,7 +742,8 @@ export default function App() {
           expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         };
         setStories((prev) => {
-          const next = [newStory, ...prev];
+          // Append newest story at the end so oldest plays FIRST -> newest plays AFTER (Instagram order)
+          const next = [...prev, newStory];
           saveStoredStories(next);
           return next;
         });
@@ -1176,10 +1230,9 @@ export default function App() {
           <div className="feed-layout">
             <div className="feed-column">
               <StoryBar
-                stories={stories}
+                groups={storyGroups}
                 currentUser={currentUser}
-                seenStoryIds={seenStoryIds}
-                onOpenStory={(group) => setActiveStoryGroup(group)}
+                onOpenStoryGroup={handleOpenStoryGroup}
                 onAddStory={() => requireSession() && setCreateModalMode('story')}
               />
 
@@ -1429,10 +1482,11 @@ export default function App() {
       </nav>
 
       {/* Modals & Overlays */}
-      {activeStoryGroup && (
+      {viewerSession && (
         <StoryViewer
-          group={activeStoryGroup}
-          onClose={() => setActiveStoryGroup(null)}
+          groups={viewerSession.groups}
+          initialGroupIndex={viewerSession.initialGroupIndex}
+          onClose={() => setViewerSession(null)}
           onMarkSeen={markStorySeen}
         />
       )}
