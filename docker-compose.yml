@@ -1,0 +1,68 @@
+name: connectly
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: connectly-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-connectly}
+      POSTGRES_USER: ${POSTGRES_USER:-connectly_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connectly_dev_password_change_me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      # Bound to localhost only so PostgreSQL is never exposed directly to the public internet on OCI
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-connectly_user} -d ${POSTGRES_DB:-connectly}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - connectly-net
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: connectly-api
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-connectly_user}:${POSTGRES_PASSWORD:-connectly_dev_password_change_me}@postgres:5432/${POSTGRES_DB:-connectly}
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - connectly-net
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  postgres_data:
+    name: connectly_postgres_data
+
+networks:
+  connectly-net:
+    name: connectly-internal
+    driver: bridge
